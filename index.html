@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>字形編輯器 — 貝茲曲線 Glyph Editor</title>
+<meta name="description" content="教學用貝茲字形編輯器：拖曳錨點與控制點、多輪廓、平滑/尖角點、SVG path 匯出入。手繪示意預設，非專業字型工具。">
+<style>
+:root{--bg:#14101f;--card:#1f1933;--card2:#2a2145;--ink:#efeaff;--mut:#b3a6d9;--acc:#ffb347;--acc2:#7ee2a0;--acc3:#4fc3f7;--bad:#ff8a80;--line:#3d3166}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--ink);line-height:1.65}
+header{padding:20px 16px 8px;max-width:980px;margin:0 auto}
+h1{margin:0 0 4px;font-size:1.65rem}
+.sub{color:var(--mut);margin:0}
+main{max-width:980px;margin:0 auto;padding:8px 16px 24px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{margin:0 0 8px;font-size:1.15rem}
+p{margin:6px 0}
+.mut{color:var(--mut);font-size:.92rem}
+canvas{width:100%;height:auto;display:block;background:#100c1c;border:1px solid var(--line);border-radius:10px;touch-action:none}
+button{background:var(--card2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:8px 14px;font-size:.95rem;cursor:pointer;margin:2px}
+button:hover,button.on{border-color:var(--acc);color:var(--acc)}
+button:disabled{opacity:.4;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin:6px 0}
+.row .lab{color:var(--mut);font-size:.92rem;margin-right:4px}
+label.chk{display:inline-flex;gap:6px;align-items:center;background:var(--card2);border:1px solid var(--line);border-radius:999px;padding:6px 12px;margin:2px;font-size:.95rem;cursor:pointer}
+input[type=checkbox]{accent-color:var(--acc);width:18px;height:18px}
+textarea{width:100%;min-height:88px;background:#100c1c;color:var(--acc2);border:1px solid var(--line);border-radius:10px;padding:10px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px;margin-top:8px}
+.stat{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:8px 12px}
+.stat b{display:block;font-size:1.05rem;color:var(--acc)}
+.stat span{color:var(--mut);font-size:.85rem}
+.disclaimer{background:#2e1430;border:2px solid var(--bad);border-radius:14px;padding:14px 16px}
+.disclaimer .big{color:var(--bad);font-weight:700}
+code{background:var(--card2);padding:1px 6px;border-radius:6px;font-size:.9em}
+.grid2{display:grid;gap:16px}
+@media(min-width:760px){.grid2{grid-template-columns:1.25fr 1fr}}
+</style>
+</head>
+<body>
+<header>
+<h1>✒️ 字形編輯器 Glyph Editor</h1>
+<p class="sub">三次貝茲曲線字形編輯：拖曳錨點與控制把手、多輪廓、平滑／尖角點、即時填色預覽，匯出 SVG path。座標系為字型單位（UPM = 1000，y 軸向上，基線 y = 0）。</p>
+</header>
+<main>
+
+<section class="card">
+<h2>編輯畫布</h2>
+<div class="row"><span class="lab">預設字形（手繪示意）：</span><span id="presets"></span></div>
+<div class="row"><span class="lab">模式：</span>
+<button id="modeSelect" class="on">↖ 選取／拖曳</button>
+<button id="modeAdd">＋ 加點（點曲線）</button>
+<button id="modeDelete">✕ 刪點（點錨點）</button>
+</div>
+<div class="row">
+<label class="chk"><input type="checkbox" id="snapChk" checked>吸附格線／輔助線</label>
+<label class="chk"><input type="checkbox" id="fillChk" checked>顯示填色</label>
+<label class="chk"><input type="checkbox" id="handlesChk" checked>顯示把手</label>
+<button id="undoBtn">↩ 復原</button><button id="redoBtn">↪ 重做</button>
+</div>
+<canvas id="editor" width="700" height="860" aria-label="字形編輯畫布"></canvas>
+<p class="mut">操作：拖曳方形（尖角點）／圓形（平滑點）錨點移動；拖曳小圓把手調整曲線——平滑點的兩側把手會自動保持共線反向。輔助線：基線（baseline, y=0）、x 高度（500）、大寫高度（700）、上伸部（750）、下伸部（−200）；直線 x=720 為示意字寬（advance width）。手機可直接用手指拖曳。</p>
+<div class="stats">
+<div class="stat"><b id="stContours">–</b><span>輪廓數</span></div>
+<div class="stat"><b id="stPoints">–</b><span>錨點總數</span></div>
+<div class="stat"><b id="stBBox">–</b><span>外框（字型單位）</span></div>
+<div class="stat"><b id="stArea">–</b><span>填色面積（近似）</span></div>
+</div>
+</section>
+
+<div class="grid2">
+<section class="card">
+<h2>輪廓與選取點</h2>
+<div class="row" id="contourRow"></div>
+<div class="row">
+<button id="addContourBtn">＋ 新增輪廓</button>
+<button id="delContourBtn">刪除目前輪廓</button>
+</div>
+<p id="selInfo" class="mut">尚未選取錨點。點選畫布上的錨點即可編輯。</p>
+<div class="row">
+<button id="toggleTypeBtn">切換平滑／尖角</button>
+<button id="insertMidBtn">在此段中點加點</button>
+<button id="deletePtBtn">刪除此點</button>
+</div>
+<p class="mut">填色採 nonzero 繞向規則：本站會依巢狀深度自動校正輪廓方向——外框逆時針、計數器（洞，如 O、R、a 的內圈）順時針；互相重疊的筆畫輪廓（如「永」）會聯集填色，不會變成鏤空。面積以每段 32 段折線近似（shoelace 公式），為近似值。</p>
+</section>
+
+<section class="card">
+<h2>多尺寸填色預覽</h2>
+<canvas id="preview" width="760" height="190" aria-label="多尺寸預覽"></canvas>
+<p class="mut">同一字形以 16–110 px 的 em 尺寸填色渲染（無 hinting 微調，小尺寸的鋸齒與粗細變化即為真實輪廓縮放的結果；專業字型會另加 hinting 指令）。</p>
+</section>
+</div>
+
+<section class="card">
+<h2>SVG path 匯出／匯入</h2>
+<textarea id="pathBox" spellcheck="false" aria-label="SVG path 字串"></textarea>
+<div class="row">
+<button id="copyBtn">複製 path</button>
+<button id="downloadBtn">下載 .svg 檔</button>
+<button id="importBtn">匯入上方 path</button>
+<span id="ioMsg" class="mut"></span>
+</div>
+<p class="mut">匯出座標已翻轉 y 軸以符合 SVG（y 向下）：<code>y<sub>svg</sub> = −y<sub>font</sub></code>，下載的 SVG 以 <code>viewBox="-80 -820 880 1080"</code> 呈現。匯入支援 <code>M L H V C S Q Z</code>（含相對座標小寫指令），Q 二次曲線會轉換為等價三次曲線；<strong>不支援弧線指令 A</strong>，遇到會報錯。兩側把手皆為零的線段匯出為 <code>L</code>，其餘為 <code>C</code>；座標四捨五入至小數 2 位。</p>
+</section>
+
+<section class="card">
+<h2>貝茲數學（本站實際使用的公式）</h2>
+<p>每段曲線由錨點 P<sub>0</sub>、P<sub>1</sub> 與控制點 C<sub>1</sub>=P<sub>0</sub>+out 把手、C<sub>2</sub>=P<sub>1</sub>+in 把手定義：</p>
+<p><code>B(t) = (1−t)³P₀ + 3(1−t)²t·C₁ + 3(1−t)t²·C₂ + t³P₁</code>，t ∈ [0,1]</p>
+<p><code>B′(t) = 3(1−t)²(C₁−P₀) + 6(1−t)t(C₂−C₁) + 3t²(P₁−C₂)</code></p>
+<p class="mut">「加點」使用 de Casteljau 分割：在參數 t 處把一段曲線精確拆成兩段，形狀完全不變，新錨點落在原曲線上。平滑點拖曳把手時，另一側把手保持原長度、方向鏡射至共線反向，確保切線連續（G1 連續；兩側長度不同時不是參數連續 C1，這與多數字型編輯器的行為相同）。</p>
+</section>
+
+<footer class="disclaimer">
+<p><span class="big">免責聲明：</span>本站為教學用字形編輯工具，<strong>不是專業字型編輯器</strong>：不產生可安裝的字型檔（無 OpenType 表格、hinting、kerning、字距調整），匯出僅為 SVG path。預設字形（A、R、a、O、永）皆為本站手繪示意輪廓，<strong>非任何真實字體的字形</strong>，比例與筆畫僅供操作示範。所有編輯都在你的瀏覽器本機進行，不上傳任何資料。</p>
+</footer>
+</main>
+
+<script>
+"use strict";
+/* ---------- core math (pure) ---------- */
+const UPM=1000, BASELINE=0, X_HEIGHT=500, CAP_HEIGHT=700, ASCENDER=750, DESCENDER=-200, ADVANCE=720;
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const lerp=(a,b,t)=>a+(b-a)*t;
+function pt(x,y,type,inx,iny,outx,outy){
+  return {x:x,y:y,type:type||"corner",in:{x:inx||0,y:iny||0},out:{x:outx||0,y:outy||0}};
+}
+function cloneContours(cs){return JSON.parse(JSON.stringify(cs));}
+function cubicPoint(p0,c1,c2,p1,t){
+  const u=1-t;
+  return {x:u*u*u*p0.x+3*u*u*t*c1.x+3*u*t*t*c2.x+t*t*t*p1.x,
+          y:u*u*u*p0.y+3*u*u*t*c1.y+3*u*t*t*c2.y+t*t*t*p1.y};
+}
+function cubicDerivative(p0,c1,c2,p1,t){
+  const u=1-t;
+  return {x:3*u*u*(c1.x-p0.x)+6*u*t*(c2.x-c1.x)+3*t*t*(p1.x-c2.x),
+          y:3*u*u*(c1.y-p0.y)+6*u*t*(c2.y-c1.y)+3*t*t*(p1.y-c2.y)};
+}
+function segControls(a,b){
+  return {p0:{x:a.x,y:a.y},c1:{x:a.x+a.out.x,y:a.y+a.out.y},
+          c2:{x:b.x+b.in.x,y:b.y+b.in.y},p1:{x:b.x,y:b.y}};
+}
+/* de Casteljau split of segment segIdx at t; inserts the new anchor, returns it (null if invalid) */
+function splitSegment(contour,segIdx,t){
+  const n=contour.length;
+  if(n<2||segIdx<0||segIdx>=n||!(t>0&&t<1))return null;
+  const a=contour[segIdx],b=contour[(segIdx+1)%n];
+  const s=segControls(a,b);
+  const q0={x:lerp(s.p0.x,s.c1.x,t),y:lerp(s.p0.y,s.c1.y,t)};
+  const q1={x:lerp(s.c1.x,s.c2.x,t),y:lerp(s.c1.y,s.c2.y,t)};
+  const q2={x:lerp(s.c2.x,s.p1.x,t),y:lerp(s.c2.y,s.p1.y,t)};
+  const r0={x:lerp(q0.x,q1.x,t),y:lerp(q0.y,q1.y,t)};
+  const r1={x:lerp(q1.x,q2.x,t),y:lerp(q1.y,q2.y,t)};
+  const m={x:lerp(r0.x,r1.x,t),y:lerp(r0.y,r1.y,t)};
+  a.out={x:q0.x-a.x,y:q0.y-a.y};
+  b.in={x:q2.x-b.x,y:q2.y-b.y};
+  const inH={x:r0.x-m.x,y:r0.y-m.y},outH={x:r1.x-m.x,y:r1.y-m.y};
+  const smooth=(Math.hypot(inH.x,inH.y)>0.01&&Math.hypot(outH.x,outH.y)>0.01);
+  const np=pt(m.x,m.y,smooth?"smooth":"corner",inH.x,inH.y,outH.x,outH.y);
+  contour.splice(segIdx+1,0,np);
+  return np;
+}
+function deletePoint(contour,idx){
+  if(contour.length<=3||idx<0||idx>=contour.length)return false;
+  contour.splice(idx,1);return true;
+}
+/* keep the opposite handle collinear (mirrored direction, own length preserved) */
+function enforceSmooth(p,moved){
+  const m=p[moved],o=p[moved==="out"?"in":"out"];
+  const ml=Math.hypot(m.x,m.y),ol=Math.hypot(o.x,o.y);
+  if(ml<1e-9)return p;
+  if(ol<1e-9){o.x=-m.x;o.y=-m.y;}
+  else{o.x=-m.x/ml*ol;o.y=-m.y/ml*ol;}
+  return p;
+}
+function setPointType(p,type){
+  if(type==="smooth"&&p.type!=="smooth"){
+    const il=Math.hypot(p.in.x,p.in.y),ol=Math.hypot(p.out.x,p.out.y);
+    let dx=p.out.x-p.in.x,dy=p.out.y-p.in.y;
+    const dl=Math.hypot(dx,dy);
+    if(dl<1e-9){dx=1;dy=0;}else{dx/=dl;dy/=dl;}
+    const li=il>1e-9?il:60,lo=ol>1e-9?ol:60;
+    p.in={x:-dx*li,y:-dy*li};p.out={x:dx*lo,y:dy*lo};
+  }
+  p.type=type;return p;
+}
+function flattenContour(contour,steps){
+  steps=steps||24;const out=[];const n=contour.length;
+  for(let i=0;i<n;i++){
+    const s=segControls(contour[i],contour[(i+1)%n]);
+    for(let j=0;j<steps;j++)out.push(cubicPoint(s.p0,s.c1,s.c2,s.p1,j/steps));
+  }
+  return out;
+}
+function signedArea(contour){
+  const poly=flattenContour(contour,32);let a=0;
+  for(let i=0;i<poly.length;i++){
+    const p=poly[i],q=poly[(i+1)%poly.length];
+    a+=p.x*q.y-q.x*p.y;
+  }
+  return a/2; /* positive = counter-clockwise in y-up font coords */
+}
+function pointInPolygon(x,y,poly){
+  let inside=false;
+  for(let i=0,j=poly.length-1;i<poly.length;j=i++){
+    const xi=poly[i].x,yi=poly[i].y,xj=poly[j].x,yj=poly[j].y;
+    if(((yi>y)!==(yj>y))&&(x<(xj-xi)*(y-yi)/(yj-yi)+xi))inside=!inside;
+  }
+  return inside;
+}
+function contourDepth(contours,idx){
+  const p=contours[idx][0];let d=0;
+  for(let i=0;i<contours.length;i++){
+    if(i===idx)continue;
+    if(pointInPolygon(p.x,p.y,flattenContour(contours[i],16)))d++;
+  }
+  return d;
+}
+function reverseContour(contour){
+  const n=contour.length,out=[];
+  for(let i=0;i<n;i++){
+    const p=contour[(n-i)%n];
+    out.push(pt(p.x,p.y,p.type,p.out.x,p.out.y,p.in.x,p.in.y));
+  }
+  return out;
+}
+/* nonzero fill: even nesting depth -> CCW, odd depth (counter/hole) -> CW */
+function normalizeWinding(contours){
+  return contours.map((c,i)=>{
+    const wantCCW=(contourDepth(contours,i)%2===0);
+    const isCCW=signedArea(c)>0;
+    return (wantCCW===isCCW)?cloneContours([c])[0]:reverseContour(c);
+  });
+}
+function glyphBBox(contours){
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+  contours.forEach(c=>flattenContour(c,24).forEach(p=>{
+    if(p.x<minX)minX=p.x;if(p.x>maxX)maxX=p.x;
+    if(p.y<minY)minY=p.y;if(p.y>maxY)maxY=p.y;
+  }));
+  if(!isFinite(minX))return null;
+  return {minX:minX,minY:minY,maxX:maxX,maxY:maxY,width:maxX-minX,height:maxY-minY};
+}
+function fillArea(contours){
+  const norm=normalizeWinding(contours);
+  return Math.abs(norm.reduce((s,c)=>s+signedArea(c),0));
+}
+/* ---------- SVG path export / import (y flipped) ---------- */
+const fmt=n=>{const r=Math.round(n*100)/100;return Object.is(r,-0)?"0":String(r);};
+function toSVGPath(contours){
+  return contours.map(c=>{
+    if(!c.length)return "";
+    let d="M"+fmt(c[0].x)+" "+fmt(-c[0].y);
+    for(let i=0;i<c.length;i++){
+      const a=c[i],b=c[(i+1)%c.length];
+      const straight=Math.hypot(a.out.x,a.out.y)<0.005&&Math.hypot(b.in.x,b.in.y)<0.005;
+      if(straight)d+="L"+fmt(b.x)+" "+fmt(-b.y);
+      else d+="C"+fmt(a.x+a.out.x)+" "+fmt(-(a.y+a.out.y))+" "+fmt(b.x+b.in.x)+" "+fmt(-(b.y+b.in.y))+" "+fmt(b.x)+" "+fmt(-b.y);
+    }
+    return d+"Z";
+  }).filter(Boolean).join("");
+}
+function parseSVGPath(str){
+  if(typeof str!=="string")throw new Error("path 必須是字串");
+  const m=str.match(/d\s*=\s*"([^"]*)"/); /* accept a pasted <path d="..."> */
+  if(m)str=m[1];
+  const tokens=str.match(/[MLHVCSQZAmlhvcsqza]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?/g)||[];
+  const contours=[];let cur=null,curPt=null,cmd=null,i=0;
+  let cx=0,cy=0,startX=0,startY=0,prevC2=null,prevQ=null,prevCmd="";
+  const isCmd=t=>/^[MLHVCSQZAmlhvcsqza]$/.test(t);
+  const num=()=>{if(i>=tokens.length||isCmd(tokens[i]))throw new Error("path 數字不足（指令 "+cmd+"）");return parseFloat(tokens[i++]);};
+  function addPoint(x,y){ /* svg coords -> font coords */
+    const p=pt(x,-y,"corner",0,0,0,0);
+    cur.push(p);curPt=p;cx=x;cy=y;return p;
+  }
+  function curveTo(c1x,c1y,c2x,c2y,x,y){
+    if(curPt)curPt.out={x:c1x-cx,y:-(c1y-cy)};
+    const p=addPoint(x,y);
+    p.in={x:c2x-x,y:-(c2y-y)};
+    prevC2={x:c2x,y:c2y};
+  }
+  while(i<tokens.length){
+    if(isCmd(tokens[i])){cmd=tokens[i++];}
+    if(!cmd)throw new Error("path 必須以指令開頭");
+    const rel=cmd===cmd.toLowerCase(),C=cmd.toUpperCase();
+    if(C==="Z"){
+      if(cur&&cur.length)contours.push(cur);
+      cur=null;curPt=null;cx=startX;cy=startY;cmd=null;prevC2=prevQ=null;prevCmd="Z";continue;
+    }
+    if(C==="M"){
+      let x=num(),y=num();if(rel){x+=cx;y+=cy;}
+      if(cur&&cur.length)contours.push(cur);
+      cur=[];startX=x;startY=y;addPoint(x,y);
+      cmd=rel?"l":"L";prevC2=prevQ=null;prevCmd="M";continue;
+    }
+    if(!cur)throw new Error("path 必須先以 M 開始輪廓");
+    if(C==="L"){let x=num(),y=num();if(rel){x+=cx;y+=cy;}addPoint(x,y);prevC2=prevQ=null;}
+    else if(C==="H"){let x=num();if(rel)x+=cx;addPoint(x,cy);prevC2=prevQ=null;}
+    else if(C==="V"){let y=num();if(rel)y+=cy;addPoint(cx,y);prevC2=prevQ=null;}
+    else if(C==="C"){
+      let c1x=num(),c1y=num(),c2x=num(),c2y=num(),x=num(),y=num();
+      if(rel){c1x+=cx;c1y+=cy;c2x+=cx;c2y+=cy;x+=cx;y+=cy;}
+      curveTo(c1x,c1y,c2x,c2y,x,y);prevQ=null;
+    }
+    else if(C==="S"){
+      let c2x=num(),c2y=num(),x=num(),y=num();
+      if(rel){c2x+=cx;c2y+=cy;x+=cx;y+=cy;}
+      const c1x=(prevCmd==="C"||prevCmd==="S")&&prevC2?2*cx-prevC2.x:cx;
+      const c1y=(prevCmd==="C"||prevCmd==="S")&&prevC2?2*cy-prevC2.y:cy;
+      curveTo(c1x,c1y,c2x,c2y,x,y);prevQ=null;
+    }
+    else if(C==="Q"){
+      let qx=num(),qy=num(),x=num(),y=num();
+      if(rel){qx+=cx;qy+=cy;x+=cx;y+=cy;}
+      curveTo(cx+2/3*(qx-cx),cy+2/3*(qy-cy),x+2/3*(qx-x),y+2/3*(qy-y),x,y);
+      prevQ={x:qx,y:qy};prevC2=null;
+    }
+    else throw new Error("不支援的 path 指令："+cmd+"（支援 M L H V C S Q Z）");
+    prevCmd=C;
+  }
+  if(cur&&cur.length)contours.push(cur);
+  /* drop a duplicated closing anchor (same spot as contour start) */
+  contours.forEach(c=>{
+    if(c.length>1){
+      const a=c[0],b=c[c.length-1];
+      if(Math.hypot(a.x-b.x,a.y-b.y)<0.01){a.in=b.in;c.pop();}
+    }
+    c.forEach(p=>{
+      const il=Math.hypot(p.in.x,p.in.y),ol=Math.hypot(p.out.x,p.out.y);
+      if(il>0.01&&ol>0.01){
+        const cross=p.in.x*p.out.y-p.in.y*p.out.x,dot=p.in.x*p.out.x+p.in.y*p.out.y;
+        if(Math.abs(cross)/(il*ol)<0.02&&dot<0)p.type="smooth";
+      }
+    });
+  });
+  if(!contours.length)throw new Error("path 中沒有輪廓");
+  return contours;
+}
+/* ---------- presets (hand-drawn schematic outlines) ---------- */
+const PRESETS={
+"A":()=>[
+ [pt(30,0),pt(320,700),pt(380,700),pt(670,0),pt(560,0),pt(500,180),pt(200,180),pt(140,0)],
+ [pt(350,540),pt(445,240),pt(255,240)]
+],
+"R":()=>[
+ [pt(80,0),pt(80,700),pt(350,700,"corner",0,0,110,0),pt(540,505,"smooth",0,105,0,-105),
+  pt(370,315,"corner",95,0,0,0),pt(590,0),pt(450,0),pt(240,290),pt(200,290),pt(200,0)],
+ [pt(200,590,"corner",0,0,90,0),pt(420,505,"smooth",0,65,0,-65),pt(200,420,"corner",90,0,0,0)]
+],
+"a":()=>[
+ [pt(430,500,"corner",-40,0,0,0),pt(560,500),pt(560,70,"smooth",0,60,0,-55),
+  pt(445,0,"corner",70,10,0,0),pt(300,0,"smooth",85,0,-85,0),pt(60,250,"smooth",0,-95,0,95),
+  pt(300,500,"smooth",-85,0,70,0)],
+ [pt(295,390,"smooth",-60,0,60,0),pt(415,250,"smooth",0,70,0,-70),
+  pt(295,110,"smooth",60,0,-60,0),pt(175,250,"smooth",0,-70,0,70)]
+],
+"O":()=>[
+ [pt(350,700,"smooth",-165,0,165,0),pt(650,350,"smooth",0,193,0,-193),
+  pt(350,0,"smooth",165,0,-165,0),pt(50,350,"smooth",0,-193,0,193)],
+ [pt(350,580,"smooth",-99,0,99,0),pt(530,350,"smooth",0,127,0,-127),
+  pt(350,120,"smooth",99,0,-99,0),pt(170,350,"smooth",0,-127,0,127)]
+],
+"永":()=>[
+ [pt(330,745),pt(388,700),pt(362,638),pt(312,688)],
+ [pt(90,578),pt(615,556),pt(615,500),pt(90,522)],
+ [pt(318,645),pt(382,645),pt(382,125),pt(298,38),pt(252,96),pt(318,152)],
+ [pt(118,28),pt(66,54),pt(298,402),pt(372,462)],
+ [pt(642,48),pt(636,14),pt(516,58),pt(358,332),pt(332,418),pt(542,112)]
+]
+};
+/* ---------- state ---------- */
+const state={contours:PRESETS["A"](),preset:"A",active:0,selected:null,mode:"select",
+             snap:true,showFill:true,showHandles:true};
+let undoStack=[],redoStack=[];
+function snapshot(){return JSON.stringify(state.contours);}
+function pushHistory(){undoStack.push(snapshot());if(undoStack.length>60)undoStack.shift();redoStack=[];syncUndoBtns();}
+function restore(json){
+  state.contours=JSON.parse(json);
+  state.active=clamp(state.active,0,Math.max(0,state.contours.length-1));
+  state.selected=null;renderAll();
+}
+function undo(){if(!undoStack.length)return;redoStack.push(snapshot());restore(undoStack.pop());syncUndoBtns();}
+function redo(){if(!redoStack.length)return;undoStack.push(snapshot());restore(redoStack.pop());syncUndoBtns();}
+function loadPreset(name){
+  if(!PRESETS[name])return false;
+  pushHistory();state.contours=PRESETS[name]();state.preset=name;
+  state.active=0;state.selected=null;renderAll();return true;
+}
+function addContour(){
+  pushHistory();
+  const cx=350,cy=300,r=130;
+  state.contours.push([pt(cx,cy+r,"smooth",-72,0,72,0),pt(cx+r,cy,"smooth",0,72,0,-72),
+                       pt(cx,cy-r,"smooth",72,0,-72,0),pt(cx-r,cy,"smooth",0,-72,0,72)]);
+  state.active=state.contours.length-1;state.selected=null;renderAll();
+  return state.active;
+}
+function deleteContour(idx){
+  if(state.contours.length<=1||idx<0||idx>=state.contours.length)return false;
+  pushHistory();state.contours.splice(idx,1);
+  state.active=clamp(state.active,0,state.contours.length-1);state.selected=null;renderAll();
+  return true;
+}
+/* ---------- canvas rendering ---------- */
+const editor=document.getElementById("editor"),preview=document.getElementById("preview");
+const VIEW={x0:-80,x1:800,y0:-260,y1:840};
+function viewTransform(cv){
+  const s=Math.min(cv.width/(VIEW.x1-VIEW.x0),cv.height/(VIEW.y1-VIEW.y0));
+  const ox=(cv.width-(VIEW.x1-VIEW.x0)*s)/2,oy=(cv.height-(VIEW.y1-VIEW.y0)*s)/2;
+  return {s:s,ox:ox,oy:oy,
+    X:x=>ox+(x-VIEW.x0)*s,
+    Y:y=>oy+(VIEW.y1-y)*s,
+    invX:px=>VIEW.x0+(px-ox)/s,
+    invY:py=>VIEW.y1-(py-oy)/s};
+}
+function traceContours(ctx,contours,X,Y){
+  ctx.beginPath();
+  contours.forEach(c=>{
+    if(!c.length)return;
+    ctx.moveTo(X(c[0].x),Y(c[0].y));
+    for(let i=0;i<c.length;i++){
+      const a=c[i],b=c[(i+1)%c.length],s=segControls(a,b);
+      ctx.bezierCurveTo(X(s.c1.x),Y(s.c1.y),X(s.c2.x),Y(s.c2.y),X(s.p1.x),Y(s.p1.y));
+    }
+    ctx.closePath();
+  });
+}
+const GUIDES=[[BASELINE,"基線 baseline 0","#ffb347"],[X_HEIGHT,"x 高度 500","#4fc3f7"],
+              [CAP_HEIGHT,"大寫高度 700","#7ee2a0"],[ASCENDER,"上伸部 750","#8d7fc4"],
+              [DESCENDER,"下伸部 −200","#8d7fc4"]];
+function drawEditor(){
+  if(!editor||typeof editor.getContext!=="function")return;
+  const ctx=editor.getContext("2d");if(!ctx)return;
+  const v=viewTransform(editor),W=editor.width,H=editor.height;
+  ctx.clearRect(0,0,W,H);
+  ctx.lineWidth=1;
+  for(let gx=0;gx<=700;gx+=50){
+    ctx.strokeStyle=gx%100===0?"rgba(120,100,200,.28)":"rgba(120,100,200,.12)";
+    ctx.beginPath();ctx.moveTo(v.X(gx),0);ctx.lineTo(v.X(gx),H);ctx.stroke();
+  }
+  for(let gy=-200;gy<=800;gy+=50){
+    ctx.strokeStyle=gy%100===0?"rgba(120,100,200,.28)":"rgba(120,100,200,.12)";
+    ctx.beginPath();ctx.moveTo(0,v.Y(gy));ctx.lineTo(W,v.Y(gy));ctx.stroke();
+  }
+  ctx.font="13px system-ui,sans-serif";
+  GUIDES.forEach(g=>{
+    ctx.strokeStyle=g[2];ctx.setLineDash(g[0]===0?[]:[6,5]);ctx.lineWidth=g[0]===0?2:1;
+    ctx.beginPath();ctx.moveTo(0,v.Y(g[0]));ctx.lineTo(W,v.Y(g[0]));ctx.stroke();
+    ctx.setLineDash([]);ctx.fillStyle=g[2];ctx.fillText(g[1],8,v.Y(g[0])-5);
+  });
+  ctx.strokeStyle="#ff8a80";ctx.setLineDash([3,5]);
+  ctx.beginPath();ctx.moveTo(v.X(ADVANCE),0);ctx.lineTo(v.X(ADVANCE),H);ctx.stroke();ctx.setLineDash([]);
+  ctx.fillStyle="#ff8a80";ctx.fillText("字寬 720",v.X(ADVANCE)+5,v.Y(ASCENDER)-5);
+  if(state.showFill){
+    traceContours(ctx,normalizeWinding(state.contours),v.X,v.Y);
+    ctx.fillStyle="rgba(255,179,71,.30)";ctx.fill("nonzero");
+  }
+  state.contours.forEach((c,ci)=>{
+    traceContours(ctx,[c],v.X,v.Y);
+    ctx.strokeStyle=ci===state.active?"#ffb347":"rgba(179,166,217,.75)";
+    ctx.lineWidth=ci===state.active?2.2:1.4;ctx.stroke();
+  });
+  if(state.showHandles){
+    const c=state.contours[state.active]||[];
+    c.forEach((p,pi)=>{
+      const sel=state.selected&&state.selected.c===state.active&&state.selected.i===pi;
+      [["in","#4fc3f7"],["out","#7ee2a0"]].forEach(h=>{
+        const hx=p.x+p[h[0]].x,hy=p.y+p[h[0]].y;
+        if(Math.hypot(p[h[0]].x,p[h[0]].y)<0.5&&!sel)return;
+        ctx.strokeStyle=h[1];ctx.lineWidth=1;
+        ctx.beginPath();ctx.moveTo(v.X(p.x),v.Y(p.y));ctx.lineTo(v.X(hx),v.Y(hy));ctx.stroke();
+        ctx.beginPath();ctx.arc(v.X(hx),v.Y(hy),sel?6:4.5,0,Math.PI*2);
+        ctx.fillStyle=h[1];ctx.fill();
+      });
+    });
+  }
+  state.contours.forEach((c,ci)=>c.forEach((p,pi)=>{
+    const sel=state.selected&&state.selected.c===ci&&state.selected.i===pi;
+    const x=v.X(p.x),y=v.Y(p.y),r=sel?8:6;
+    ctx.fillStyle=sel?"#ffb347":(ci===state.active?"#efeaff":"#8d7fc4");
+    ctx.strokeStyle="#14101f";ctx.lineWidth=1.5;
+    ctx.beginPath();
+    if(p.type==="smooth")ctx.arc(x,y,r,0,Math.PI*2);
+    else ctx.rect(x-r,y-r,r*2,r*2);
+    ctx.fill();ctx.stroke();
+  }));
+}
+function drawPreview(){
+  if(!preview||typeof preview.getContext!=="function")return;
+  const ctx=preview.getContext("2d");if(!ctx)return;
+  ctx.clearRect(0,0,preview.width,preview.height);
+  const sizes=[16,24,32,48,72,110],norm=normalizeWinding(state.contours);
+  let x=14;const baseY=150;
+  ctx.strokeStyle="rgba(255,179,71,.5)";ctx.lineWidth=1;
+  ctx.beginPath();ctx.moveTo(0,baseY);ctx.lineTo(preview.width,baseY);ctx.stroke();
+  ctx.font="13px system-ui,sans-serif";ctx.textAlign="center";
+  sizes.forEach(sz=>{
+    const k=sz/UPM;
+    traceContours(ctx,norm,fx=>x+fx*k,fy=>baseY-fy*k);
+    ctx.fillStyle="#efeaff";ctx.fill("nonzero");
+    ctx.fillStyle="#b3a6d9";ctx.fillText(sz+"px",x+ADVANCE*k/2,baseY+26);
+    x+=ADVANCE*k+26;
+  });
+  ctx.textAlign="left";
+}
+/* ---------- UI sync ---------- */
+const $=id=>document.getElementById(id);
+function syncUndoBtns(){
+  const u=$("undoBtn"),r=$("redoBtn");
+  if(u)u.disabled=!undoStack.length;if(r)r.disabled=!redoStack.length;
+}
+function renderAll(){
+  drawEditor();drawPreview();
+  const bb=glyphBBox(state.contours);
+  $("stContours").textContent=state.contours.length;
+  $("stPoints").textContent=state.contours.reduce((s,c)=>s+c.length,0);
+  $("stBBox").textContent=bb?Math.round(bb.width)+" × "+Math.round(bb.height):"–";
+  $("stArea").textContent=Math.round(fillArea(state.contours)).toLocaleString("en-US");
+  const row=$("contourRow");row.innerHTML="<span class='lab'>目前輪廓：</span>";
+  state.contours.forEach((c,i)=>{
+    const b=document.createElement("button");
+    b.textContent="輪廓 "+(i+1)+"（"+c.length+" 點）";
+    if(i===state.active)b.className="on";
+    b.addEventListener("click",()=>{state.active=i;state.selected=null;renderAll();});
+    row.appendChild(b);
+  });
+  document.querySelectorAll("#presets button").forEach(b=>{
+    b.classList.toggle("on",b.dataset.name===state.preset);
+  });
+  const sel=state.selected;
+  if(sel&&state.contours[sel.c]&&state.contours[sel.c][sel.i]){
+    const p=state.contours[sel.c][sel.i];
+    $("selInfo").textContent="選取：輪廓 "+(sel.c+1)+" 第 "+(sel.i+1)+" 點，座標 ("+
+      Math.round(p.x)+", "+Math.round(p.y)+")，類型："+(p.type==="smooth"?"平滑點（把手共線）":"尖角點（把手獨立）")+
+      "；in 把手 ("+Math.round(p.in.x)+", "+Math.round(p.in.y)+")，out 把手 ("+
+      Math.round(p.out.x)+", "+Math.round(p.out.y)+")。";
+  }else $("selInfo").textContent="尚未選取錨點。點選畫布上的錨點即可編輯。";
+  if(document.activeElement!==$("pathBox"))
+    $("pathBox").value=toSVGPath(normalizeWinding(state.contours));
+}
+/* ---------- pointer interaction ---------- */
+function canvasPos(e){
+  const r=editor.getBoundingClientRect();
+  return {x:(e.clientX-r.left)*editor.width/Math.max(1,r.width),
+          y:(e.clientY-r.top)*editor.height/Math.max(1,r.height)};
+}
+function snapVal(x,y){
+  if(!state.snap)return{x:x,y:y};
+  GUIDES.forEach(g=>{if(Math.abs(y-g[0])<9)y=g[0];});
+  if(Math.abs(x-ADVANCE)<9)x=ADVANCE;
+  return {x:Math.round(x/10)*10,y:Math.round(y/10)*10};
+}
+function hitTest(fx,fy){
+  const tol=20; /* font units */
+  const c=state.contours[state.active]||[];
+  if(state.showHandles){
+    for(let i=0;i<c.length;i++){
+      const p=c[i];
+      for(const side of["in","out"]){
+        if(Math.hypot(p.x+p[side].x-fx,p.y+p[side].y-fy)<tol)
+          return {kind:"handle",c:state.active,i:i,side:side};
+      }
+    }
+  }
+  let best=null,bd=tol;
+  state.contours.forEach((cc,ci)=>cc.forEach((p,pi)=>{
+    const d=Math.hypot(p.x-fx,p.y-fy);
+    if(d<bd){bd=d;best={kind:"anchor",c:ci,i:pi};}
+  }));
+  return best;
+}
+function nearestSegment(fx,fy){
+  let best=null,bd=Infinity;
+  state.contours.forEach((c,ci)=>{
+    for(let i=0;i<c.length;i++){
+      const s=segControls(c[i],c[(i+1)%c.length]);
+      for(let j=1;j<40;j++){
+        const t=j/40,p=cubicPoint(s.p0,s.c1,s.c2,s.p1,t);
+        const d=Math.hypot(p.x-fx,p.y-fy);
+        if(d<bd){bd=d;best={c:ci,seg:i,t:t,dist:d};}
+      }
+    }
+  });
+  return best;
+}
+let drag=null;
+if(editor&&editor.addEventListener){
+  editor.addEventListener("pointerdown",e=>{
+    const pos=canvasPos(e),v=viewTransform(editor);
+    const fx=v.invX(pos.x),fy=v.invY(pos.y);
+    if(state.mode==="add"){
+      const near=nearestSegment(fx,fy);
+      if(near&&near.dist<45){
+        pushHistory();
+        const np=splitSegment(state.contours[near.c],near.seg,near.t);
+        state.active=near.c;
+        state.selected={c:near.c,i:near.seg+1};
+        if(np)renderAll();
+      }
+      return;
+    }
+    const hit=hitTest(fx,fy);
+    if(state.mode==="delete"){
+      if(hit&&hit.kind==="anchor"){
+        pushHistory();
+        if(deletePoint(state.contours[hit.c],hit.i)){state.selected=null;renderAll();}
+        else{undoStack.pop();syncUndoBtns();$("selInfo").textContent="輪廓至少需保留 3 個錨點，無法再刪除。";}
+      }
+      return;
+    }
+    if(hit){
+      pushHistory();
+      state.active=hit.c;state.selected={c:hit.c,i:hit.i};
+      drag={hit:hit,dx:fx-state.contours[hit.c][hit.i].x,dy:fy-state.contours[hit.c][hit.i].y,moved:false};
+      if(editor.setPointerCapture)try{editor.setPointerCapture(e.pointerId);}catch(_){}
+      renderAll();
+    }else{state.selected=null;renderAll();}
+  });
+  editor.addEventListener("pointermove",e=>{
+    if(!drag)return;
+    const pos=canvasPos(e),v=viewTransform(editor);
+    let fx=v.invX(pos.x),fy=v.invY(pos.y);
+    const p=state.contours[drag.hit.c][drag.hit.i];
+    if(drag.hit.kind==="anchor"){
+      const s=snapVal(fx-drag.dx,fy-drag.dy);
+      p.x=clamp(s.x,-100,900);p.y=clamp(s.y,-300,900);
+    }else{
+      const s=snapVal(fx,fy);
+      p[drag.hit.side]={x:s.x-p.x,y:s.y-p.y};
+      if(p.type==="smooth")enforceSmooth(p,drag.hit.side);
+    }
+    drag.moved=true;renderAll();
+  });
+  const endDrag=()=>{
+    if(drag&&!drag.moved){undoStack.pop();syncUndoBtns();}
+    drag=null;
+  };
+  editor.addEventListener("pointerup",endDrag);
+  editor.addEventListener("pointercancel",endDrag);
+}
+/* ---------- controls ---------- */
+const presetBox=$("presets");
+Object.keys(PRESETS).forEach(name=>{
+  const b=document.createElement("button");
+  b.textContent=name;b.dataset.name=name;
+  b.addEventListener("click",()=>loadPreset(name));
+  presetBox.appendChild(b);
+});
+function setMode(m){
+  state.mode=m;
+  $("modeSelect").classList.toggle("on",m==="select");
+  $("modeAdd").classList.toggle("on",m==="add");
+  $("modeDelete").classList.toggle("on",m==="delete");
+}
+$("modeSelect").addEventListener("click",()=>setMode("select"));
+$("modeAdd").addEventListener("click",()=>setMode("add"));
+$("modeDelete").addEventListener("click",()=>setMode("delete"));
+$("snapChk").addEventListener("change",e=>{state.snap=e.target.checked;});
+$("fillChk").addEventListener("change",e=>{state.showFill=e.target.checked;drawEditor();});
+$("handlesChk").addEventListener("change",e=>{state.showHandles=e.target.checked;drawEditor();});
+$("undoBtn").addEventListener("click",undo);
+$("redoBtn").addEventListener("click",redo);
+$("addContourBtn").addEventListener("click",addContour);
+$("delContourBtn").addEventListener("click",()=>{
+  if(!deleteContour(state.active))$("selInfo").textContent="至少需保留一個輪廓。";
+});
+$("toggleTypeBtn").addEventListener("click",()=>{
+  const sel=state.selected;if(!sel)return;
+  pushHistory();
+  const p=state.contours[sel.c][sel.i];
+  setPointType(p,p.type==="smooth"?"corner":"smooth");
+  renderAll();
+});
+$("insertMidBtn").addEventListener("click",()=>{
+  const sel=state.selected;if(!sel)return;
+  pushHistory();
+  splitSegment(state.contours[sel.c],sel.i,0.5);
+  state.selected={c:sel.c,i:sel.i+1};renderAll();
+});
+$("deletePtBtn").addEventListener("click",()=>{
+  const sel=state.selected;if(!sel)return;
+  pushHistory();
+  if(deletePoint(state.contours[sel.c],sel.i)){state.selected=null;renderAll();}
+  else{undoStack.pop();syncUndoBtns();$("selInfo").textContent="輪廓至少需保留 3 個錨點，無法再刪除。";}
+});
+$("copyBtn").addEventListener("click",()=>{
+  const txt=$("pathBox").value;
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(
+      ()=>{$("ioMsg").textContent="已複製到剪貼簿。";},
+      ()=>{$("ioMsg").textContent="複製失敗，請手動選取文字複製。";});
+  }else{$("pathBox").select();$("ioMsg").textContent="請手動複製已選取的文字。";}
+});
+$("downloadBtn").addEventListener("click",()=>{
+  const d=toSVGPath(normalizeWinding(state.contours));
+  const svg='<svg xmlns="http://www.w3.org/2000/svg" viewBox="-80 -820 880 1080">'+
+            '<path d="'+d+'" fill="#222"/></svg>';
+  if(typeof URL==="undefined"||!URL.createObjectURL||typeof Blob==="undefined"){
+    $("ioMsg").textContent="此環境不支援下載，請複製 path 使用。";return;
+  }
+  const url=URL.createObjectURL(new Blob([svg],{type:"image/svg+xml"}));
+  const a=document.createElement("a");
+  a.href=url;a.download="glyph.svg";document.body.appendChild(a);a.click();a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+  $("ioMsg").textContent="已下載 glyph.svg。";
+});
+$("importBtn").addEventListener("click",()=>{
+  try{
+    const cs=parseSVGPath($("pathBox").value);
+    pushHistory();state.contours=cs;state.preset="";
+    state.active=0;state.selected=null;renderAll();
+    $("ioMsg").textContent="匯入成功："+cs.length+" 個輪廓、"+
+      cs.reduce((s,c)=>s+c.length,0)+" 個錨點。";
+  }catch(err){$("ioMsg").textContent="匯入失敗："+err.message;}
+});
+document.addEventListener("keydown",e=>{
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==="z"){e.preventDefault();e.shiftKey?redo():undo();}
+  if((e.key==="Delete"||e.key==="Backspace")&&state.selected&&
+     !/TEXTAREA|INPUT/.test(document.activeElement.tagName)){
+    $("deletePtBtn").click();
+  }
+});
+renderAll();syncUndoBtns();
+
+window.__app={state:state,PRESETS:PRESETS,UPM:UPM,BASELINE:BASELINE,X_HEIGHT:X_HEIGHT,
+  CAP_HEIGHT:CAP_HEIGHT,ASCENDER:ASCENDER,DESCENDER:DESCENDER,ADVANCE:ADVANCE,
+  pt:pt,cubicPoint:cubicPoint,cubicDerivative:cubicDerivative,segControls:segControls,
+  splitSegment:splitSegment,deletePoint:deletePoint,enforceSmooth:enforceSmooth,
+  setPointType:setPointType,flattenContour:flattenContour,signedArea:signedArea,
+  pointInPolygon:pointInPolygon,contourDepth:contourDepth,reverseContour:reverseContour,
+  normalizeWinding:normalizeWinding,glyphBBox:glyphBBox,fillArea:fillArea,
+  toSVGPath:toSVGPath,parseSVGPath:parseSVGPath,cloneContours:cloneContours,
+  loadPreset:loadPreset,addContour:addContour,deleteContour:deleteContour,
+  undo:undo,redo:redo,renderAll:renderAll,drawEditor:drawEditor,drawPreview:drawPreview,
+  nearestSegment:nearestSegment,hitTest:hitTest};
+</script>
+</body>
+</html>
